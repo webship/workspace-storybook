@@ -1,0 +1,12 @@
+{
+  "--install` from a sites folder (dev, test, sandboxes, demos):": "--install` من مجلد مواقع (dev وtest وsandboxes وdemos):",
+  "` runs npm in its folder of the web container,": "` يشغّل npm في مجلده داخل حاوية الويب،",
+  "` says what the workshop is; `--npm": "` يعرض ما هي ورشة المكوّنات؛ `--npm",
+  "` sets up webship-js with the Storybook step pack; `--run` runs the suite.": "` يُعدّ webship-js مع حزمة خطوات Storybook؛ و`--run` يشغّل مجموعة الاختبارات.",
+  "`bash cmd-storybook-project.sh": "`bash cmd-storybook-project.sh",
+  "`bash cmd-tools-storybook-cli.sh": "`bash cmd-tools-storybook-cli.sh",
+  "`bash cmd-tools-testing.sh": "`bash cmd-tools-testing.sh",
+  "in a DDEV project of type generic (the web container capped at 1 GB), built as a static build and served at https://": "في مشروع DDEV من النوع generic (حاوية الويب محدودة بـ 1 GB)، مبنيّة بناءً ثابتًا ومقدَّمة على https://",
+  "Storybook": "Storybook",
+  "A builder for component workshops of Storybook (the test workshop of its step pack, a static build or the development server), and the tools of its container": "منشئ لورش مكوّنات Storybook (ورشة الاختبار من حزمة خطواته، بناءً ثابتًا أو خادم التطوير)، وأدوات حاويته"
+}
