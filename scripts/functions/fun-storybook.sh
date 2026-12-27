@@ -101,14 +101,15 @@ YAMLEOF
   cat > "${project_path}/.ddev/storybook-serve.sh" <<SHEOF
 #!/usr/bin/env bash
 # Serves the workshop on port ${STORYBOOK_PORT}: its static build (storybook-static/) with the small
-# static server of the step pack, or the development server. It waits for the build rather than
-# fail. Written by the Storybook builder of the workspace.
+# static server of the step pack, or the development server. Before the tool or the build is there
+# it stops at once: the builder starts it again when they are. Written by the Storybook builder of
+# the workspace.
 STORYBOOK_MODE=${mode}
-cd /var/www/html && [ -x node_modules/.bin/storybook ] || { sleep 5; exit 1; }
+cd /var/www/html && [ -x node_modules/.bin/storybook ] || exit 1
 if [ "\${STORYBOOK_MODE}" = dev ]; then
   exec node_modules/.bin/storybook dev --port ${STORYBOOK_PORT} --host 0.0.0.0 --no-open --ci --disable-telemetry
 fi
-[ -f storybook-static/index.html ] && [ -f serve.mjs ] || { sleep 5; exit 1; }
+[ -f storybook-static/index.html ] && [ -f serve.mjs ] || exit 1
 export PORT=${STORYBOOK_PORT} HOST=0.0.0.0 ROOT=/var/www/html/storybook-static
 exec node serve.mjs
 SHEOF
@@ -131,16 +132,16 @@ function storybook_restart() {
   ddev exec "supervisorctl restart webextradaemons:workshop >/dev/null 2>&1; true" < /dev/null ;
 }
 
-# Wait until the workshop answers its story index on its own port.
+# Wait until the workshop answers its story index on its own port: curl asks again every two seconds
+# until it answers, for up to plugin_storybook_wait seconds (core/config/plugin.storybook.settings.yml,
+# 240 by default).
 function storybook_wait() {
-  local attempt ;
-  for attempt in $(seq 1 120) ; do
-    if ddev exec "curl -fsS -o /dev/null http://127.0.0.1:${STORYBOOK_PORT}/index.json" < /dev/null > /dev/null 2>&1 ; then
-      return 0 ;
-    fi
-    sleep 2 ;
-  done
-  echo "The workshop did not answer; the last lines of the web container:" ;
+  local limit="${plugin_storybook_wait:-240}" ;
+  [[ "${limit}" =~ ^[1-9][0-9]*$ ]] || limit=240 ;
+  if ddev exec "curl -fsS -o /dev/null --retry ${limit} --retry-delay 2 --retry-all-errors --retry-max-time ${limit} --max-time 10 http://127.0.0.1:${STORYBOOK_PORT}/index.json" < /dev/null > /dev/null 2>&1 ; then
+    return 0 ;
+  fi
+  echo "The workshop did not answer within ${limit} s; the last lines of the web container:" ;
   ddev logs -s web --tail 40 < /dev/null 2>&1 | tail -40 ;
   return 1 ;
 }
@@ -224,16 +225,16 @@ function storybook_build() {
 
   cd ${WORKSPACE_ROOT}/${doc_name} || exit 1 ;
 
-  drop_database ;
+  storybook_ddev_locked drop_database ;
   rm -rf "${PROJECT_NAME}" ;
   mkdir -p "${PROJECT_NAME}" ;
   cd "${project_path}" || exit 1 ;
 
   # A generic web server with no database container: the workshop's own server answers.
-  ddev config --project-type=generic --webserver-type=generic --docroot="" --project-name=${PROJECT_NAME} \
+  storybook_ddev_locked ddev config --project-type=generic --webserver-type=generic --docroot="" --project-name=${PROJECT_NAME} \
     --omit-containers=db --nodejs-version=$(ddev_nodejs_version) < /dev/null || exit 1 ;
   storybook_write_ddev_config "${project_path}" "${release}" "${mode}" || exit 1 ;
-  ddev_up start -y || exit 1 ;
+  storybook_ddev_locked ddev_up start -y || exit 1 ;
 
   storybook_add_workshop "${project_path}" "${release}" "${INSTALL}" || exit 1 ;
   echo "Installing the workshop (the tool and its addons at ${release})." ;
@@ -279,7 +280,7 @@ function storybook_cli_tool() {
   storybook_enter_project || exit 1 ;
 
   if ! ddev describe -j 2>/dev/null | grep -q '"status":"running"' ; then
-    ddev start -y < /dev/null || exit 1 ;
+    storybook_ddev_locked ddev start -y < /dev/null || exit 1 ;
   fi
 
   if [ ! "${NPM}" == '_none_' ] ; then
@@ -408,4 +409,30 @@ PYEOF
   if ! storybook_is_installed "${project_path}" ; then
     echo "  the workshop was built without --install: it has none of the step pack's components, and site.feature needs them" ;
   fi
+}
+
+# One ddev config, start, restart or delete at a time on this machine: each one can recreate DDEV's shared router,
+# and two at once can leave it removed, taking every *.ddev.site address down. The lock is the one the dashboard and
+# the core's ddev wrapper hold (WORKSPACE_DDEV_LOCK names another file); a caller that holds it already says so with
+# DDEV_ROUTER_LOCK_HELD, and then it is not taken again. The wait for it is plugin_storybook_lock_wait seconds
+# (core/config/plugin.storybook.settings.yml, 1800 by default). With no flock on the machine the command runs as before.
+function storybook_ddev_locked() {
+  local lock="${WORKSPACE_DDEV_LOCK:-${WORKSPACE_ROOT}/.ddev-router.lock}" wait="${plugin_storybook_lock_wait:-1800}" fd rc ;
+  [[ "${wait}" =~ ^[0-9]+$ ]] || wait=1800 ;
+  if [ -n "${DDEV_ROUTER_LOCK_HELD:-}" ] || ! command -v flock > /dev/null 2>&1 || ! { exec {fd}>> "${lock}" ; } 2> /dev/null ; then
+    "$@" ;
+    return $? ;
+  fi
+  if ! flock -x -n "${fd}" ; then
+    echo "Waiting for another ddev config or start on this machine to finish (${lock})." ;
+    if ! flock -x -w "${wait}" "${fd}" ; then
+      exec {fd}>&- ;
+      echo "The ddev lock ${lock} was not free after ${wait} s." ;
+      return 1 ;
+    fi
+  fi
+  ( exec {fd}>&- ; export DDEV_ROUTER_LOCK_HELD=1 ; "$@" ) ;
+  rc=$? ;
+  exec {fd}>&- ;
+  return ${rc} ;
 }
